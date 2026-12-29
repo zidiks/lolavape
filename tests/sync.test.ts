@@ -25,3 +25,12 @@ test('выгрузка и публикация доступны только с 
   assert.equal(invalid.status, 400);
   assert.equal(invalid.headers.get('cache-control'), 'private, no-store');
 });
+
+test('маршрут импорта отклоняет запросы без авторизации', async () => {
+  const cron = await import('../app/api/cron/catalog/route');
+  process.env.CRON_SECRET = 'test-secret';
+  for (const token of ['', 'Bearer not-allowed', 'Bearer eyJ.bad.token']) {
+    const request = new Request('http://localhost/api/cron/catalog', { headers: { authorization: token } });
+    assert.equal((await cron.GET(request)).status, 401);
+  }
+});
