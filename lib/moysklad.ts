@@ -86,6 +86,7 @@ export async function fetchCatalog(): Promise<CatalogSnapshot> {
       products.push(...page.products.map(normalize));
     }
   }
+  if (!products.length) throw new Error('MoySklad returned an empty catalog');
   if (products.length !== first.size || new Set(products.map(product => product.id)).size !== first.size) {
     throw new Error('MoySklad catalog was incomplete or contained duplicate products');
   }

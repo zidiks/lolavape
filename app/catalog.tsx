@@ -4,6 +4,7 @@ import {
   ArrowDown, ArrowDownUp, ArrowUpRight, Boxes, ChevronDown, Cigarette, Droplet,
   Grid2X2, Package, RefreshCw, Search, SearchX, Send, Smartphone, X,
 } from 'lucide-react';
+import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { sections, telegram, type Catalog as CatalogData, type Product, type Section } from '../lib/catalog-types';
 
@@ -92,13 +93,54 @@ export function ReloadCatalogButton() {
   return <button className="secondary-button" type="button" onClick={() => window.location.reload()}>Обновить страницу</button>;
 }
 
+function useCatalogUpdates(updatedAt: string) {
+  const router = useRouter();
+  useEffect(() => {
+    let active: AbortController | undefined;
+    async function checkVersion() {
+      if (document.hidden) {
+        active?.abort();
+        return;
+      }
+      if (active && !active.signal.aborted) return;
+      const request = new AbortController();
+      active = request;
+      const timeout = window.setTimeout(() => request.abort(), 9_000);
+      try {
+        const response = await fetch('/api/catalog-version', { signal: request.signal });
+        if (!response.ok) return;
+        const version = await response.json();
+        // A CDN edge can still have a version older than the initial page.
+        if (!request.signal.aborted && Date.parse(version.updatedAt) > Date.parse(updatedAt)) {
+          router.refresh();
+        }
+      } catch {
+        // Keep the current catalog until the next successful check.
+      } finally {
+        window.clearTimeout(timeout);
+        if (active === request) active = undefined;
+      }
+    }
+
+    const timer = window.setInterval(checkVersion, 10_000);
+    document.addEventListener('visibilitychange', checkVersion);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', checkVersion);
+      active?.abort();
+    };
+  }, [router, updatedAt]);
+}
+
 export function Catalog({ catalog }: { catalog: CatalogData }) {
+  useCatalogUpdates(catalog.updatedAt);
   const [section, setSection] = useState<CategoryFilter>('all');
   const [group, setGroup] = useState('');
   const [query, setQuery] = useState('');
   const [sort, setSort] = useState<Sort>('default');
   const [shown, setShown] = useState(pageSize);
-  const [opened, setOpened] = useState<Product | null>(null);
+  const [openedId, setOpenedId] = useState<string | null>(null);
+  const opened = openedId && catalog.products.find(product => product.id === openedId);
   const search = useRef<HTMLInputElement>(null);
 
   const groups = useMemo(() => {
@@ -197,7 +239,7 @@ export function Catalog({ catalog }: { catalog: CatalogData }) {
       {results.length ? (
         <>
           <div className="product-grid">
-            {results.slice(0, shown).map((product, index) => <ProductCard key={product.id} product={product} eager={index < 4} onOpen={() => setOpened(product)} />)}
+            {results.slice(0, shown).map((product, index) => <ProductCard key={product.id} product={product} eager={index < 4} onOpen={() => setOpenedId(product.id)} />)}
           </div>
           {shown < results.length && <div className="more-results"><button className="secondary-button" type="button" onClick={() => setShown(count => count + pageSize)}>Показать ещё <ArrowDown size={17} aria-hidden="true" /></button></div>}
         </>
@@ -205,7 +247,7 @@ export function Catalog({ catalog }: { catalog: CatalogData }) {
         <SearchX size={28} aria-hidden="true" /><h3>Товары не найдены</h3><p>Попробуйте изменить запрос или фильтры.</p>
         <button className="secondary-button" type="button" onClick={resetFilters}>Сбросить фильтры</button>
       </div>}
-      {opened && <ProductDialog key={opened.id} product={opened} onClose={() => setOpened(null)} />}
+      {opened && <ProductDialog key={opened.id} product={opened} onClose={() => setOpenedId(null)} />}
     </section>
   );
 }

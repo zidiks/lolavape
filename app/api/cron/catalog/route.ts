@@ -1,5 +1,5 @@
 import { timingSafeEqual } from 'node:crypto';
-import { refreshCatalog } from '../../../../lib/catalog-store';
+import { sourceCatalog } from '../../../../lib/catalog-store';
 
 export const runtime = 'nodejs';
 export const maxDuration = 90;
@@ -15,7 +15,7 @@ export async function GET(request: Request) {
   }
 
   try {
-    const catalog = await refreshCatalog();
+    const catalog = await sourceCatalog(true);
     return Response.json({ updatedAt: catalog.updatedAt, products: catalog.products.length });
   } catch (error) {
     console.error('Catalog sync failed:', error instanceof Error ? error.message : 'Unknown error');
