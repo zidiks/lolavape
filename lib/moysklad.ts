@@ -1,4 +1,5 @@
 import 'server-only';
+import { setTimeout as wait } from 'node:timers/promises';
 import { sections, type CatalogSnapshot, type Section } from './catalog-types';
 import { getProductImageUrl } from './product-image';
 
@@ -56,21 +57,40 @@ function normalize(row: SourceProduct): CatalogSnapshot['products'][number] {
   };
 }
 
-async function getPage(endpoint: string, offset: number, signal: AbortSignal) {
+class TemporarySourceError extends Error {}
+
+async function requestPage(endpoint: string, offset: number, signal: AbortSignal) {
   const url = new URL(endpoint);
   url.search = new URLSearchParams({ limit: String(limit), offset: String(offset) }).toString();
   const response = await fetch(url, {
     cache: 'no-store',
     redirect: 'error',
     headers: { Accept: 'application/json' },
-    signal: AbortSignal.any([signal, AbortSignal.timeout(12_000)]),
+    signal: AbortSignal.any([signal, AbortSignal.timeout(18_000)]),
   });
-  if (!response.ok) throw new Error(`MoySklad returned HTTP ${response.status}`);
+  if (!response.ok) {
+    await response.body?.cancel();
+    const message = `MoySklad returned HTTP ${response.status}`;
+    if (response.status >= 500) throw new TemporarySourceError(message);
+    throw new Error(message);
+  }
   const payload = await response.json() as { size?: unknown; products?: unknown };
   if (typeof payload?.size !== 'number' || !Number.isSafeInteger(payload.size) || payload.size < 0 || !Array.isArray(payload.products)) {
     throw new Error('MoySklad returned an unexpected catalog format');
   }
   return { size: payload.size, products: payload.products as SourceProduct[] };
+}
+
+// Retry only a slow or unavailable page, keeping the overall sync deadline.
+async function getPage(endpoint: string, offset: number, signal: AbortSignal) {
+  try {
+    return await requestPage(endpoint, offset, signal);
+  } catch (error) {
+    const timedOut = error instanceof Error && error.name === 'TimeoutError';
+    if (signal.aborted || !(timedOut || error instanceof TemporarySourceError || error instanceof TypeError)) throw error;
+    await wait(500, undefined, { signal });
+    return requestPage(endpoint, offset, signal);
+  }
 }
 
 export async function fetchCatalog(): Promise<CatalogSnapshot> {
